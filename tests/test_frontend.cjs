@@ -8,6 +8,8 @@ const vm = require("node:vm");
 const address = new URL(process.argv[2]);
 const elements = new Map();
 let paintCalls = 0, downloads = 0, animationCallback;
+let pickerOpens = 0;
+const documentEvents = new Map();
 function element(id) {
   if (elements.has(id)) return elements.get(id);
   const classes = new Set();
@@ -20,12 +22,12 @@ function element(id) {
     style:{},dataset:{},files:[],clientWidth:1000,clientHeight:700,
     classList:{toggle:(key,value)=>value?classes.add(key):classes.delete(key),add:key=>classes.add(key),remove:key=>classes.delete(key)},
     addEventListener:()=>{},setAttribute:()=>{},getContext:()=>context,
-    click:()=>{if(id==="download-link") downloads++;},
+    click:()=>{if(id==="download-link") downloads++;if(id==="file-input")pickerOpens++;},
   };
   elements.set(id,result);
   return result;
 }
-const defaults = {columns:"200",mode:"color",background:"#000000",charset:"detailed",speed:"1","font-size":"10",text:"",effect:"wave",brightness:"1",contrast:"1.1",gamma:"0.85","frame-step":"1"};
+const defaults = {columns:"200",mode:"color",background:"#000000",charset:"detailed",speed:"1","font-size":"10",text:"МЯУ!","text-scale":"4",effect:"wave",brightness:"1",contrast:"1.1",gamma:"0.85","frame-step":"1"};
 for (const [id,value] of Object.entries(defaults)) element(id).value=value;
 const exportButtons = ["export-gif","export-python","export-text"].map(element);
 const presets = [120,200,304,400].map(value=>{const el=element("preset"+value);el.dataset.columns=String(value);return el;});
@@ -45,7 +47,7 @@ class Request {
   abort(){this.controller.abort();}
 }
 const sandbox = {
-  document:{getElementById:element,createElement:()=>element("tile"+Math.random()),querySelectorAll:selector=>selector===".export"?exportButtons:selector==="[data-columns]"?presets:[],fonts:{ready:Promise.resolve()}},
+  document:{getElementById:element,createElement:()=>element("tile"+Math.random()),querySelectorAll:selector=>selector===".export"?exportButtons:selector==="[data-columns]"?presets:[],fonts:{ready:Promise.resolve()},addEventListener:(name,handler)=>documentEvents.set(name,handler)},
   location:{hash:address.hash},performance,fetch:apiFetch,XMLHttpRequest:Request,
   ResizeObserver:class{observe(){}},URLSearchParams,URL:{createObjectURL:()=>"blob:fixture",revokeObjectURL:()=>{}},
   requestAnimationFrame:callback=>{animationCallback=callback;},setTimeout,clearTimeout,console,
@@ -57,7 +59,25 @@ vm.runInContext(source,context);
 const run = code=>vm.runInContext(code,context);
 
 (async()=>{
-  await run("file = fixtureFile; convert()");
+  element("main-drop-zone").onclick();
+  assert.equal(pickerOpens,1);
+  element("main-drop-zone").onkeydown({key:"Enter",preventDefault(){}});
+  assert.equal(pickerOpens,2);
+  let prevented=0;
+  const drag={dataTransfer:{types:["Files"],files:[sandbox.fixtureFile]},preventDefault:()=>{prevented++;}};
+  documentEvents.get("dragenter")(drag);
+  assert.equal(element("drop-overlay").hidden,false);
+  documentEvents.get("dragenter")(drag);
+  documentEvents.get("dragleave")(drag);
+  assert.equal(element("drop-overlay").hidden,false);
+  documentEvents.get("dragover")(drag);
+  assert.equal(drag.dataTransfer.dropEffect,"copy");
+  const before=prevented;
+  documentEvents.get("dragover")({dataTransfer:{types:["text/plain"]},preventDefault:()=>{prevented++;}});
+  assert.equal(prevented,before);
+  await documentEvents.get("drop")(drag);
+  assert.equal(element("drop-overlay").hidden,true);
+  assert.ok(prevented>=5);
   assert.ok(run("meta"),element("notice").textContent);
   assert.equal(run("meta.frame_count"),4);
   assert.equal(run("meta.columns"),200);
@@ -66,6 +86,13 @@ const run = code=>vm.runInContext(code,context);
   animationCallback(performance.now());
   assert.ok(paintCalls>0);
   assert.ok(element("frame-label").textContent.includes("/ 4"));
+  const smallTitle=run("meta.title_size"),smallHeader=element("title-canvas").height;
+  element("columns").value="400";run("markDirty()");await run("convert()");
+  assert.equal(run("meta.title_size"),smallTitle*2);
+  assert.equal(element("title-canvas").height,smallHeader*2);
+  element("text-scale").value="8";run("markDirty()");await run("convert()");
+  assert.equal(run("meta.title_size"),smallTitle*4);
+  element("text-scale").value="4";
   element("text").value="МЯУ!";
   element("columns").value="304";
   element("mode").value="gray";
@@ -102,5 +129,5 @@ const run = code=>vm.runInContext(code,context);
   assert.equal(element("notice").hidden,false);
   assert.equal(run("busy"),false);
   assert.ok(element("notice").textContent.length>0);
-  console.log("PASS: client upload, decompressed preview cells, settings, playback, seek, zoom, tabs, all exports, validation");
+  console.log("PASS: page-wide file drop, picker, proportional title, preview, playback, seek, zoom, tabs, console export, GIF, TXT, validation");
 })().catch(error=>{console.error(error);process.exitCode=1;});

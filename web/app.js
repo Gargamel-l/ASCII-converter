@@ -26,7 +26,7 @@ function notice(message, error = false) {
 function settings() {
   return {columns:Number($("columns").value),mode:$("mode").value,background:$("background").value,
     chars:$("charset").value === "custom" ? $("chars").value : charsets[$("charset").value],
-    speed:Number($("speed").value),font_size:Number($("font-size").value),text:$("text").value,
+    speed:Number($("speed").value),font_size:Number($("font-size").value),text:$("text").value,text_scale:Number($("text-scale").value)/100,
     effect:$("effect").value,brightness:Number($("brightness").value),contrast:Number($("contrast").value),
     gamma:Number($("gamma").value),invert:$("invert").checked,frame_step:Number($("frame-step").value)};
 }
@@ -38,12 +38,14 @@ function setBusy(value) {
   document.querySelectorAll(".export").forEach(button => button.disabled = value || !meta || dirty);
   $("progress-panel").hidden = !value;
   $("cancel").disabled = false;
+  if (value) { $("drop-overlay").hidden = true; }
   if (value) { $("progress").value = 0; $("download-link").hidden = true; notice(""); }
 }
 function markDirty() {
   for (const id of ["columns","brightness","contrast","gamma","speed"]) {
     $(id + "-value").textContent = $(id).value + (id === "speed" ? "×" : "");
   }
+  $("text-scale-value").textContent = $("text-scale").value + "%";
   document.querySelectorAll("[data-columns]").forEach(button => button.classList.toggle("selected",button.dataset.columns === $("columns").value));
   $("custom-wrap").hidden = $("charset").value !== "custom";
   dirty = !!meta;
@@ -59,7 +61,7 @@ function pickFile(value) {
   originalUrl = URL.createObjectURL(value);
   $("original").src = originalUrl;
   $("convert").disabled = false;
-  convert();
+  return convert();
 }
 function upload(path, value) {
   return new Promise((resolve,reject) => {
@@ -165,12 +167,12 @@ function prefetch(index) {
 function configureCanvas() {
   const size = meta.options.font_size;
   body.font = `${size}px AsciiMono`;
-  cellWidth = Math.max(1,Math.round(body.measureText("M").width));
+  cellWidth = Math.max(1,Math.round(meta.output_size[0]/meta.columns));
   cellHeight = cellWidth * 2;
   bodyCanvas.width = meta.columns * cellWidth;
   bodyCanvas.height = meta.rows * cellHeight;
   titleCanvas.width = bodyCanvas.width;
-  titleCanvas.height = meta.options.text ? size * 6 + 16 : 0;
+  titleCanvas.height = meta.header_height;
   tiles.clear();
   fitCanvas();
 }
@@ -213,13 +215,13 @@ function drawTitle(seconds) {
   const options = meta.options;
   if (!options.text) return;
   title.fillStyle = options.background; title.fillRect(0,0,titleCanvas.width,titleCanvas.height);
-  title.font = `${Math.max(16,options.font_size*2)}px AsciiMono`; title.textBaseline="top";
+  title.font = `${meta.title_size}px AsciiMono`; title.textBaseline="top";
   const advance=title.measureText("M").width, total=advance*options.text.length;
   let origin=(titleCanvas.width-total)/2;
-  if (options.effect==="scroll" || total>titleCanvas.width-24) origin=titleCanvas.width-(seconds*100)%(total+titleCanvas.width*1.25);
+  if (options.effect==="scroll" || total>titleCanvas.width-24) origin=titleCanvas.width-(seconds*titleCanvas.width*.08)%(total+titleCanvas.width*1.25);
   Array.from(options.text).forEach((char,index) => {
     let y=titleCanvas.height/3;
-    if (options.effect==="wave") y+=Math.sin(seconds*4-index*.5)*options.font_size*.6;
+    if (options.effect==="wave") y+=Math.sin(seconds*4-index*.5)*meta.title_size*.3;
     title.fillStyle=options.mode!=="color" ? (options.background==="#ffffff"?"#000":"#fff") : hsv((index*.055+seconds*.12)%1,.55,1);
     title.fillText(char,origin+index*advance,y);
   });
@@ -250,12 +252,37 @@ $("settings").addEventListener("change",markDirty);
 $("chars").value=charsets.detailed;
 document.querySelectorAll("[data-columns]").forEach(button=>button.onclick=()=>{$("columns").value=button.dataset.columns;markDirty();});
 $("drop-zone").onclick=()=>{if(!busy)$("file-input").click();};
-$("empty-open").onclick=()=>$("file-input").click();
+function openPicker(){if(!busy)$("file-input").click();}
+$("main-drop-zone").onclick=openPicker;
+$("empty-open").onclick=event=>{event.stopPropagation();openPicker();};
+$("main-drop-zone").onkeydown=event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();openPicker();}};
 $("drop-zone").onkeydown=event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();$("file-input").click();}};
 $("file-input").onchange=event=>pickFile(event.target.files[0]);
-for(const name of ["dragenter","dragover"]){$("drop-zone").addEventListener(name,event=>{event.preventDefault();$("drop-zone").classList.add("dragging");});}
-for(const name of ["dragleave","drop"]){$("drop-zone").addEventListener(name,event=>{event.preventDefault();$("drop-zone").classList.remove("dragging");});}
-$("drop-zone").addEventListener("drop",event=>pickFile(event.dataTransfer.files[0]));
+let dragDepth = 0;
+function draggingFile(event) {
+  return Array.from(event.dataTransfer?.types || []).includes("Files");
+}
+document.addEventListener("dragenter",event=>{
+  if(!draggingFile(event))return;
+  event.preventDefault();dragDepth++;
+  if(!busy)$("drop-overlay").hidden=false;
+});
+document.addEventListener("dragover",event=>{
+  if(!draggingFile(event))return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect=busy?"none":"copy";
+});
+document.addEventListener("dragleave",event=>{
+  if(!draggingFile(event))return;
+  event.preventDefault();dragDepth=Math.max(0,dragDepth-1);
+  if(!dragDepth)$("drop-overlay").hidden=true;
+});
+document.addEventListener("drop",event=>{
+  if(!draggingFile(event)&&!event.dataTransfer?.files?.length)return;
+  event.preventDefault();dragDepth=0;$("drop-overlay").hidden=true;
+  if(!busy)return pickFile(event.dataTransfer.files[0]);
+});
+document.addEventListener("keydown",event=>{if(event.key==="Escape"){dragDepth=0;$("drop-overlay").hidden=true;}});
 $("export-gif").onclick=()=>exportFile("gif");
 $("export-python").onclick=()=>exportFile("python");
 $("export-text").onclick=()=>exportFile("text");

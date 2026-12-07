@@ -21,7 +21,7 @@ import webbrowser
 try:
     from ascii_core import (
         Animation, Cancelled, Options, convert_file, export_gif,
-        export_player, export_text, render_size,
+        export_player, export_text, render_size, title_font_size,
     )
 except ModuleNotFoundError as error:
     if error.name == "PIL":
@@ -53,8 +53,10 @@ class Task:
         data = {"id": self.id, "status": self.status, "progress": self.progress, "message": self.message}
         if self.animation is not None and self.status == "ready":
             data["animation"] = self.animation.metadata()
-            width, height, *_ = render_size(self.animation)
+            width, height, _, _, header = render_size(self.animation)
             data["animation"]["output_size"] = [width, height]
+            data["animation"]["title_size"] = title_font_size(width, self.animation.options)
+            data["animation"]["header_height"] = header
         if self.output is not None and self.status == "ready":
             data["filename"] = self.filename
             data["size"] = self.output.stat().st_size
@@ -137,7 +139,7 @@ class AppState:
         animation = source.animation
         suffix = {"gif": ".gif", "python": ".zip", "text": ".zip"}[kind]
         stem = Path(animation.source_name.replace("\\", "/")).stem[:80]
-        task.filename = (stem or "animation") + {"gif": "_ascii", "python": "_ascii_player", "text": "_ascii_frames"}[kind] + suffix
+        task.filename = (stem or "animation") + {"gif": "_ascii", "python": "_ascii_console", "text": "_ascii_frames"}[kind] + suffix
         output = self.directory / task.id / ("result" + suffix)
 
         def action():
@@ -291,6 +293,7 @@ def main():
     parser.add_argument("--columns", type=int, default=200)
     parser.add_argument("--mode", choices=("color", "gray", "mono"), default="color")
     parser.add_argument("--text", default="")
+    parser.add_argument("--text-scale", type=float, default=0.04)
     parser.add_argument("--speed", type=float, default=1)
     parser.add_argument("--font-size", type=int, default=10)
     parser.add_argument("--frame-step", type=int, default=1)
@@ -302,7 +305,7 @@ def main():
             parser.error("Укажи --output.")
         if args.input.resolve() == args.output.resolve():
             parser.error("Исходный файл и результат должны иметь разные имена.")
-        options = Options.parse({name: getattr(args, name) for name in ("columns", "mode", "text", "speed", "font_size", "frame_step")})
+        options = Options.parse({name: getattr(args, name) for name in ("columns", "mode", "text", "text_scale", "speed", "font_size", "frame_step")})
         animation = convert_file(args.input, options)
         extension = args.output.suffix.lower()
         exporter = {".gif": export_gif, ".py": export_player, ".zip": export_text}.get(extension)

@@ -53,6 +53,7 @@ class Options:
     frame_step: int = 1
     font_size: int = 10
     text: str = ""
+    text_scale: float = 0.04
     effect: str = "wave"
 
     @classmethod
@@ -74,6 +75,7 @@ class Options:
             for name, low, high in (
                 ("brightness", 0.25, 3), ("contrast", 0.25, 3),
                 ("gamma", 0.2, 3), ("speed", 0.25, 4),
+                ("text_scale", 0.01, 0.15),
             ):
                 value = getattr(options, name)
                 if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
@@ -213,12 +215,17 @@ def load_font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype("DejaVuSansMono.ttf", size)
 
 
+def title_font_size(width: int, options: Options) -> int:
+    return max(8, round(width * options.text_scale))
+
+
 def render_size(animation: Animation) -> tuple[int, int, int, int, int]:
     font = load_font(animation.options.font_size)
     cell_width = max(1, round(font.getlength("M")))
     cell_height = cell_width * 2
-    header = animation.options.font_size * 6 + 16 if animation.options.text else 0
-    return animation.columns * cell_width, animation.rows * cell_height + header, cell_width, cell_height, header
+    width = animation.columns * cell_width
+    header = round(title_font_size(width, animation.options) * 2.5) if animation.options.text else 0
+    return width, animation.rows * cell_height + header, cell_width, cell_height, header
 
 
 @lru_cache(maxsize=2048)
@@ -232,20 +239,21 @@ def draw_title(image: Image.Image, animation: Animation, seconds: float, header:
     options = animation.options
     if not options.text:
         return
-    font = load_font(max(16, options.font_size * 2))
+    size = title_font_size(image.width, options)
+    font = load_font(size)
     advance = font.getlength("M")
     total = advance * len(options.text)
     origins = [(image.width - total) / 2]
     if options.effect == "scroll" or total > image.width - 24:
         cycle = total + image.width * 0.25
-        start = image.width - (seconds * 100) % (cycle + image.width)
+        start = image.width - (seconds * image.width * 0.08) % (cycle + image.width)
         origins = [start]
     draw = ImageDraw.Draw(image)
     for origin in origins:
         for index, char in enumerate(options.text):
             y = header / 3
             if options.effect == "wave":
-                y += math.sin(seconds * 4 - index * 0.5) * options.font_size * 0.6
+                y += math.sin(seconds * 4 - index * 0.5) * size * 0.3
             rgb = colorsys.hsv_to_rgb((index * 0.055 + seconds * 0.12) % 1, 0.55, 1)
             color = tuple(round(channel * 255) for channel in rgb)
             if options.mode != "color":
@@ -296,6 +304,14 @@ def export_gif(animation: Animation, path: Path, progress: Progress | None = Non
         temporary.unlink(missing_ok=True)
 
 
+@lru_cache(maxsize=512)
+def title_glyph(char: str) -> list[str]:
+    image = Image.new("L", (6, 11))
+    ImageDraw.Draw(image).text((0, -1), char, font=load_font(9), fill=255)
+    image = image.resize((5, 7), Image.Resampling.LANCZOS)
+    return ["".join("#" if image.getpixel((x, y)) >= 70 else " " for x in range(5)) for y in range(7)]
+
+
 def player_source(animation: Animation) -> str:
     template = (ROOT / "player_template.py").read_text(encoding="utf-8")
     payload = {
@@ -303,6 +319,12 @@ def player_source(animation: Animation) -> str:
         "durations": animation.durations, "palette": PALETTE_HEX,
         "background": animation.options.background, "effect": animation.options.effect,
         "mode": animation.options.mode,
+        "text_scale": animation.options.text_scale,
+        "glyphs": {char: title_glyph(char) for char in dict.fromkeys(
+            "".join(chr(code) for code in range(32, 127))
+            + "".join(chr(code) for code in range(0x400, 0x450))
+            + animation.options.text
+        )},
     }
     frames = [base64.b85encode(frame).decode("ascii") for frame in animation.frames]
     source = template.replace("__ANIMATION_DATA__", repr(payload))
@@ -323,13 +345,13 @@ def export_player(animation: Animation, path: Path, progress=None, cancel=None) 
             with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr("ascii_player.py", source)
                 archive.writestr("start.bat", PLAYER_BAT)
-                archive.writestr("README.txt", "Положи файлы в одну папку и открой start.bat.\nPython 3.10+; сторонние библиотеки не нужны.\nMESSAGE в начале скрипта — текст сверху. SPEED — скорость.\nF11 — полный экран, Esc — выход, пробел — пауза.\n")
+                archive.writestr("README.txt", "Положи файлы в одну папку и открой start.bat.\nАнимация запускается в консоли. Python 3.10+; сторонние библиотеки не нужны.\nMESSAGE в начале скрипта — текст сверху. SPEED — скорость.\nПробел — пауза, + / - — скорость, Esc или Ctrl+C — выход.\nРазмер картинки и текста подстраивается под окно терминала.\nДля большей детализации разверни терминал или уменьши размер его шрифта.\n")
         check_cancel(cancel)
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
     if progress:
-        progress(1, "Python-плеер готов")
+        progress(1, "Консольный плеер готов")
 
 
 def export_text(animation: Animation, path: Path, progress=None, cancel=None) -> None:
@@ -356,10 +378,10 @@ cd /d "%~dp0"
 set "ASCII_PYTHON="
 for %%V in (315 314 313 312 311 310) do if not defined ASCII_PYTHON if exist "%LOCALAPPDATA%\\Programs\\Python\\Python%%V\\python.exe" set "ASCII_PYTHON=%LOCALAPPDATA%\\Programs\\Python\\Python%%V\\python.exe"
 if defined ASCII_PYTHON goto local_python
-py -3 ascii_player.py
+py -3 -u ascii_player.py
 goto finished
 :local_python
-"%ASCII_PYTHON%" ascii_player.py
+"%ASCII_PYTHON%" -u ascii_player.py
 :finished
 if errorlevel 1 pause
 """.replace("\n", "\r\n")

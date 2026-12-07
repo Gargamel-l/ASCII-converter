@@ -2,13 +2,17 @@ import ast
 import base64
 from dataclasses import replace
 import http.client
+import io
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlencode
 import zipfile
 import zlib
@@ -16,7 +20,7 @@ import zlib
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ascii_core import Options, Cancelled, convert_file, convert_frame, export_gif, export_player, export_text, grid_size, render_frame, render_size
+from ascii_core import Options, Cancelled, convert_file, convert_frame, export_gif, export_player, export_text, grid_size, render_frame, render_size, title_font_size, player_source
 from ascii_converter import AppState, LocalServer
 
 
@@ -99,6 +103,16 @@ class CoreTests(unittest.TestCase):
         image = render_frame(result, 0)
         self.assertEqual(image.getpixel((0, 0)), (255, 255, 255))
 
+    def test_title_scales_with_grid_and_pixel_size(self):
+        small = convert_file(self.source, replace(self.options, columns=100, font_size=10, text_scale=0.04))
+        large = convert_file(self.source, replace(self.options, columns=200, font_size=10, text_scale=0.04))
+        a, b = render_size(small), render_size(large)
+        self.assertEqual(b[0], a[0] * 2)
+        self.assertEqual(b[4], a[4] * 2)
+        self.assertEqual(title_font_size(b[0], large.options), title_font_size(a[0], small.options) * 2)
+        wider_text = replace(large, options=replace(large.options, text_scale=0.08))
+        self.assertEqual(render_size(wider_text)[4], b[4] * 2)
+
     def test_gif_export_timing_dimensions_and_loop(self):
         path = self.root / "output.gif"
         export_gif(self.animation, path)
@@ -127,11 +141,57 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(zlib.decompress(base64.b85decode(value)), self.animation.cells(index))
         imports = {item.module for item in ast.walk(tree) if isinstance(item, ast.ImportFrom)}
         self.assertNotIn("PIL", imports)
+        self.assertNotIn("tkinter", imports)
+        self.assertNotIn("tkinter", source)
         archive = self.root / "player.zip"
         export_player(self.animation, archive)
         with zipfile.ZipFile(archive) as result:
             self.assertIn("start.bat", result.namelist())
             compile(result.read("ascii_player.py"), "ascii_player.py", "exec")
+
+    def test_console_resize_controls_and_restore(self):
+        animation = convert_file(self.source, replace(self.options, columns=400))
+        module = types.ModuleType("generated_player")
+        exec(compile(player_source(animation), "generated_player.py", "exec"), module.__dict__)
+        for columns, rows in ((80, 24), (160, 65), (240, 150), (20, 8)):
+            output = module.render(0, 1, columns, rows)
+            plain = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", output)
+            self.assertEqual(len(plain.splitlines()), rows - 1)
+            self.assertTrue(all(len(line) == columns - 1 for line in plain.splitlines()))
+            _, y, width, height, _, _ = module.layout(columns - 1, rows - 1)
+            self.assertLessEqual(y + height, rows - 2)
+        self.assertGreater(module.layout(240, 150)[2], module.layout(80, 24)[2])
+        self.assertGreater(module.layout(240, 150)[5], module.layout(80, 24)[5])
+
+        class Output(io.StringIO):
+            def isatty(self):
+                return True
+
+        class Clock:
+            value = 0
+            def monotonic(self):
+                return self.value
+            def sleep(self, duration):
+                self.value += max(0.05, duration)
+
+        class Keys:
+            restored = False
+            def __init__(self):
+                self.values = iter(([" "], ["+"], [" "], [], ["-"], ["\x1b"]))
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                self.restored = True
+            def read(self):
+                return next(self.values)
+
+        clock, output, keys = Clock(), Output(), Keys()
+        with patch.object(module, "Keyboard", return_value=keys), patch.object(module, "enable_ansi", return_value=None), patch.object(module.sys, "stdout", output), patch.object(module.time, "monotonic", clock.monotonic), patch.object(module.time, "sleep", clock.sleep), patch.object(module.shutil, "get_terminal_size", return_value=(100, 40)):
+            module.main()
+        self.assertTrue(keys.restored)
+        self.assertIn("PAUSED", output.getvalue())
+        self.assertTrue(output.getvalue().endswith(module.ESC + "?1049l"))
+        self.assertIn(module.ESC + "?25h", output.getvalue())
 
     def test_text_export_and_cancellation_keep_existing_file(self):
         path = self.root / "text.zip"
