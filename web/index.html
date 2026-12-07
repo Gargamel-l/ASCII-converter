@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ASCII Studio — GIF-конвертер</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">&gt;_</span><div>ASCII <strong>Studio</strong><small>GIF → символы → анимация</small></div></div>
+    <div class="top-actions"><span class="local-dot">Обработка на вашем ПК</span><button id="exit" class="quiet">Выход</button></div>
+  </header>
+  <main class="workspace">
+    <aside class="sidebar">
+      <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Выбрать GIF">
+        <span class="upload-icon">↥</span><strong id="file-label">Перетащи сюда GIF</strong><span>или нажми, чтобы выбрать файл</span><small>GIF · WebP · APNG · PNG · JPG, до 100 МБ</small>
+      </div>
+      <input id="file-input" type="file" accept="image/gif,image/webp,image/apng,image/png,image/jpeg" hidden>
+      <form id="settings" autocomplete="off">
+        <fieldset id="options-fields">
+          <div class="section-label">Изображение</div>
+          <label class="range-label" for="columns">Детализация <output id="columns-value">200</output></label>
+          <input id="columns" type="range" min="32" max="400" step="1" value="200">
+          <div class="presets"><button type="button" data-columns="120">Легко</button><button type="button" data-columns="200" class="selected">Чётко</button><button type="button" data-columns="304">HD</button><button type="button" data-columns="400">Максимум</button></div>
+          <div class="two-col">
+            <label>Цвет<select id="mode"><option value="color">Цветной</option><option value="gray">Оттенки серого</option><option value="mono">Одноцветный</option></select></label>
+            <label>Фон<select id="background"><option value="#000000">Чёрный</option><option value="#ffffff">Белый</option></select></label>
+          </div>
+          <div class="two-col">
+            <label>Символы<select id="charset"><option value="detailed">Подробные</option><option value="simple">Простые</option><option value="binary">Двоичные</option><option value="custom">Свои</option></select></label>
+            <label>Размер в GIF<select id="font-size"><option value="6">6 px</option><option value="8">8 px</option><option value="10" selected>10 px</option><option value="12">12 px</option><option value="14">14 px</option><option value="18">18 px</option></select></label>
+          </div>
+          <label id="custom-wrap" hidden>От светлых штрихов к плотным<input id="chars" type="text" spellcheck="false" maxlength="100"></label>
+          <div class="section-label">Анимация</div>
+          <label class="range-label" for="speed">Скорость <output id="speed-value">1×</output></label>
+          <input id="speed" type="range" min="0.25" max="4" step="0.05" value="1">
+          <label>Текст сверху <span class="optional">необязательно</span><input id="text" type="text" maxlength="250" placeholder="Например: ТЫ МОЙ КОТИК!"></label>
+          <label>Движение текста<select id="effect"><option value="wave">Волна</option><option value="scroll">Бегущая строка</option><option value="static">Без движения</option></select></label>
+          <details>
+            <summary>Тонкая настройка</summary>
+            <label class="range-label" for="brightness">Яркость <output id="brightness-value">1</output></label>
+            <input id="brightness" type="range" min="0.25" max="2.5" step="0.05" value="1">
+            <label class="range-label" for="contrast">Контраст <output id="contrast-value">1.1</output></label>
+            <input id="contrast" type="range" min="0.25" max="2.5" step="0.05" value="1.1">
+            <label class="range-label" for="gamma">Гамма <output id="gamma-value">0.85</output></label>
+            <input id="gamma" type="range" min="0.2" max="2" step="0.05" value="0.85">
+            <label class="check"><input id="invert" type="checkbox">Инвертировать плотность символов</label>
+            <label>Кадры<select id="frame-step"><option value="1">Все кадры</option><option value="2">Каждый второй</option><option value="3">Каждый третий</option><option value="4">Каждый четвёртый</option></select></label>
+          </details>
+        </fieldset>
+        <button id="convert" class="primary wide" type="submit" disabled>Конвертировать</button>
+        <p id="dirty-note" class="helper" hidden>Настройки изменились. Примени их кнопкой выше.</p>
+      </form>
+      <div class="sidebar-note">Прозрачные участки заполняются выбранным фоном. Скорость и длительность кадров учитываются при экспорте.</div>
+    </aside>
+    <section class="main-panel">
+      <div class="preview-toolbar">
+        <div class="tabs"><button id="tab-ascii" class="active">ASCII</button><button id="tab-original">Оригинал</button></div>
+        <div class="preview-tools"><span id="grid-label">Нет файла</span><button id="zoom" class="quiet" disabled>100%</button></div>
+      </div>
+      <div id="preview-area" class="preview-area">
+        <div id="empty-state" class="empty-state"><span class="ascii-decoration"> . : + * # @</span><h1>Твоя GIF.<br><em>В тысячах символов.</em></h1><p>Загрузи анимацию, выбери детализацию<br>и сохрани результат в удобном формате.</p><button id="empty-open" class="primary">Выбрать GIF</button></div>
+        <div id="canvas-scroll" class="canvas-scroll" hidden><div id="canvas-stack"><canvas id="title-canvas"></canvas><canvas id="ascii-canvas"></canvas></div></div>
+        <div id="original-view" class="original-view" hidden><img id="original" alt="Исходная GIF-анимация"></div>
+      </div>
+      <div class="playback">
+        <button id="play" class="play-button" aria-label="Пауза" disabled>Ⅱ</button>
+        <input id="timeline" type="range" min="0" max="1" step="1" value="0" aria-label="Кадр анимации" disabled>
+        <span id="frame-label">0 / 0</span><span id="duration-label">0,00 с</span>
+      </div>
+      <div class="bottom-panel">
+        <div class="result-info"><strong id="result-name">Результат появится здесь</strong><span id="result-info">Предпросмотр, анимация текста и экспорт</span></div>
+        <div class="export-actions"><button id="export-gif" class="primary export" disabled>Сохранить GIF</button><button id="export-python" class="secondary export" disabled>Python-плеер</button><button id="export-text" class="secondary export" disabled>TXT-кадры</button></div>
+      </div>
+      <div id="progress-panel" class="progress-panel" hidden><div><span id="progress-message">Подготовка…</span><button id="cancel" class="quiet">Отменить</button></div><progress id="progress" max="1" value="0"></progress></div>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <a id="download-link" class="download-link" hidden>Скачать готовый файл</a>
+    </section>
+  </main>
+  <footer>ASCII Studio <span>GIF · Python-плеер без исходника · TXT-кадры</span></footer>
+</body>
+</html>
